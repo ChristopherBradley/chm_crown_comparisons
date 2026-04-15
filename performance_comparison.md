@@ -63,6 +63,29 @@ Since most of the PDAL pipeline time is spent on height normalisation via `filte
 
 **Speedup: 3.4×.** Using a pre-made DEM eliminates the expensive nearest-neighbour ground interpolation, reducing CHM generation from ~11 s to ~3 s. This makes it the fastest end-to-end CHM generation method tested, beating R P2R (13.64 s incl. normalisation) by over 4×.
 
+### R with Pre-made DEM
+
+The same DEM-based normalisation was tested in R using `normalize_height(las, dem)` instead of TIN interpolation.
+
+| Step | Time (s) |
+|---|---|
+| DEM normalisation | 1.87 |
+| P2R rasterisation | 0.77 |
+| **Total** | **2.64** |
+
+Output: `output/chm_r_hag_dem.tif`
+
+Using a pre-made DEM in R reduces normalisation from 12.88 s (TIN) to 1.87 s — a **6.9× speedup** for the normalisation step alone. The total R DEM pipeline (2.64 s) is comparable to the PDAL DEM pipeline (3.22 s).
+
+| Method | Normalisation | CHM | Total |
+|---|---|---|---|
+| R TIN + P2R | 12.88 s | 0.76 s | 13.64 s |
+| R DEM + P2R | 1.87 s | 0.77 s | 2.64 s |
+| PDAL hag_nn P2R | — | — | 10.94 s |
+| PDAL hag_dem P2R | — | — | 3.22 s |
+
+**Conclusion:** When a pre-made DEM is available, both R and PDAL achieve ~3 s end-to-end CHM generation — a ~4–5× improvement over their ground-point-based equivalents.
+
 ---
 
 ## 3. Tree Crown Segmentation — R (lidR)
@@ -84,7 +107,35 @@ All methods used the P2R CHM (`chm_p2r.tif`) smoothed with a 3×3 mean kernel. T
 
 ---
 
-## 4. Output Files
+## 4. Crown Segmentation — R (lidR) vs Python (PyCrown)
+
+To compare R and Python crown delineation performance, all methods used the same input: `chm_pdal_hag_dem.tif` smoothed with a 3×3 mean kernel.
+
+**Note on PyCrown:** The [PyCrown](https://github.com/manaakiwhenua/pycrown) package (archived 2021) cannot be pip-installed on modern Python due to pinned legacy dependencies (scipy==1.1.0, geopandas==0.3.0, etc.). The Dalponte numba algorithms were extracted from the cloned source and run directly after patching `numba.float_` → `numba.float64`. Cython was installed (`pip install cython`) as a build dependency.
+
+### Tree Top Detection
+
+| Tool | Tree Tops | Time (s) | Parameters |
+|---|---|---|---|
+| R (lidR `lmf`) | 17,949 | 1.26 | ws=5, hmin=2 |
+| Python (scipy `maximum_filter`) | 16,987 | 0.15 | ws=5, hmin=2 |
+
+Tree top counts differ slightly due to implementation differences in the local maximum filter (lidR uses a circular window; scipy uses a square window).
+
+### Crown Delineation
+
+| Method | Tool | Delineation Time (s) | Segments | Output |
+|---|---|---|---|---|
+| **Silva (2016)** | R (lidR) | **2.49** | 17,944 | `output/crowns_r_silva.gpkg` |
+| **Dalponte (2016)** | R (lidR) | **3.65** | 17,949 | `output/crowns_r_dalponte.gpkg` |
+| **Dalponte (2016)** | PyCrown (numba) | **0.33** | 16,987 | `output/crowns_pycrown_dalponte.gpkg` |
+| **DalponteCIRC** | PyCrown (numba, circular) | **0.07** | 16,987 | `output/crowns_pycrown_dalponteCIRC.gpkg` |
+
+PyCrown's numba-compiled Dalponte is **11× faster** than R's lidR Dalponte, and the circular variant (DalponteCIRC) is **52× faster**. Both PyCrown variants produce the same number of segments.
+
+---
+
+## 5. Output Files
 
 All outputs are in the `output/` directory:
 
@@ -94,10 +145,19 @@ All outputs are in the `output/` directory:
 | `chm_p2r.tif` | Point-to-Raster | R (lidR) |
 | `chm_tin.tif` | TIN interpolation | R (lidR) |
 | `chm_pitfree.tif` | Pit-free algorithm | R (lidR) |
+| `chm_r_hag_dem.tif` | P2R via DEM normalisation | R (lidR) |
 | `chm_pdal_p2r.tif` | Max in cell (P2R-like) | Python (PDAL) |
 | `chm_pdal_idw.tif` | Inverse Distance Weighting | Python (PDAL) |
 | `chm_pdal_hag_nn.tif` | P2R via hag_nn (ground points) | Python (PDAL) |
 | `chm_pdal_hag_dem.tif` | P2R via hag_dem (pre-made DEM) | Python (PDAL) |
+
+### Crown Polygons
+| File | Method | Tool |
+|---|---|---|
+| `crowns_r_silva.gpkg` | Silva (2016) | R (lidR) |
+| `crowns_r_dalponte.gpkg` | Dalponte (2016) | R (lidR) |
+| `crowns_pycrown_dalponte.gpkg` | Dalponte (2016) | PyCrown (numba) |
+| `crowns_pycrown_dalponteCIRC.gpkg` | DalponteCIRC | PyCrown (numba) |
 
 ### Intermediate Files
 | File | Description |
@@ -106,12 +166,32 @@ All outputs are in the `output/` directory:
 | `chm_r_timings.csv` | R CHM benchmark timings |
 | `chm_pdal_timings.csv` | PDAL CHM benchmark timings |
 | `chm_dem_timings.csv` | PDAL hag_nn vs hag_dem benchmark timings |
+| `crown_r_timings.csv` | R crown segmentation timings |
 
 ---
 
-## 5. Key Takeaways
+## 6. Dependencies
+
+### Python (conda environment: `shelterbelts`)
+- `pdal` 3.5.3, `pdal-plugins` 1.6.6 — CHM generation pipelines
+- `numba` 0.64.0 — JIT compilation for PyCrown Dalponte algorithms
+- `rasterio` 1.4.4 — raster I/O
+- `geopandas` 1.1.3, `shapely` 2.1.2 — polygon export
+- `scipy` 1.17.1, `scikit-image` 0.26.0 — image filtering / tree top detection
+- `cython` 3.2.4 — build dependency (installed via `pip install cython`)
+
+### R
+- `lidR` — LiDAR processing (CHM, normalisation, crown segmentation)
+- `terra` — raster operations
+- `sf` — vector export to GeoPackage
+
+---
+
+## 7. Key Takeaways
 
 1. **For CHM generation**, R's P2R method is the fastest single step (0.76 s), but PDAL's all-in-one pipeline approach (12.89 s) is competitive when R's normalisation overhead is included.
-2. **For tree crown segmentation**, Silva2016 is the fastest (6.60 s) with results very similar to Dalponte2016 (10.15 s). Both are raster-based and scale well.
-3. **Watershed** is much slower (274 s) and produces fewer segments due to crown merging.
-4. **Li2012** is impractical for large datasets (11.6 M points) without tiling or parallel processing — it operates on raw 3D points rather than a CHM raster.
+2. **Using a pre-made DEM** dramatically reduces normalisation time: R drops from 12.88 s to 1.87 s; PDAL from 10.94 s to 3.22 s. Both achieve ~3 s end-to-end CHM generation with a DEM.
+3. **For tree crown segmentation**, PyCrown's numba Dalponte (0.33 s) is 11× faster than R's lidR Dalponte (3.65 s). The circular variant DalponteCIRC (0.07 s) is 52× faster.
+4. R's Silva2016 (2.49 s) remains a good raster-based option but is still slower than PyCrown's numba implementations.
+5. **Watershed** is much slower (274 s) and produces fewer segments due to crown merging.
+6. **Li2012** is impractical for large datasets (11.6 M points) without tiling or parallel processing — it operates on raw 3D points rather than a CHM raster.
