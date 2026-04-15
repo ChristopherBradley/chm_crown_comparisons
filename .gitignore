@@ -4,6 +4,7 @@
 output
 data
 *.laz
+*.las
 *.zip
 *.gpkg
 *.ipynb
