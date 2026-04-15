@@ -1,0 +1,7 @@
+*.tif
+*.csv
+*.gpkg
+output
+data
+*.laz
+*.zip
